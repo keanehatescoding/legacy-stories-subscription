@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+
+vi.mock("@/db", () => ({ pool: { connect: vi.fn() } }));
+
+import { pool } from "@/db";
+import { GET } from "../src/app/api/health/route";
+
+const connect = pool.connect as unknown as Mock;
+
+function fakeClient(query: unknown) {
+  const release = vi.fn();
+  return { query, release };
+}
+
+describe("GET /api/health", () => {
+  beforeEach(() => {
+    connect.mockReset();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("returns ok and gives a healthy connection back to the pool", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const client = fakeClient(query);
+    connect.mockResolvedValue(client);
+
+    const response = await GET();
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ok: true });
+    expect(query).toHaveBeenCalledWith("RESET statement_timeout");
+    expect(client.release).toHaveBeenCalledWith();
+  });
+
+  it("returns 503 when no connection can be checked out", async () => {
+    connect.mockRejectedValue(new Error("connection refused"));
+
+    const response = await GET();
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ ok: false });
+  });
+
+  it("destroys the connection when a query fails", async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [] })
+      .mockRejectedValueOnce(new Error("boom"));
+    const client = fakeClient(query);
+    connect.mockResolvedValue(client);
+
+    const response = await GET();
+
+    expect(response.status).toBe(503);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
+
+  it("returns 503 and destroys the connection when the database stalls", async () => {
+    vi.useFakeTimers();
+    const client = fakeClient(vi.fn(() => new Promise(() => {})));
+    connect.mockResolvedValue(client);
+
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
+});
