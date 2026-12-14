@@ -91,6 +91,26 @@ describe("GET /api/health", () => {
     expect(client.release).toHaveBeenCalledWith(true);
   });
 
+  it("does not start a query once the deadline budget has expired", async () => {
+    vi.useFakeTimers();
+    // Two 2.5s queries consume the whole 5s budget. The third query must not
+    // be started at all: starting it and then throwing on the expired budget
+    // would leave an unobserved promise behind.
+    const query = vi.fn(
+      () => new Promise((resolve) => setTimeout(() => resolve({ rows: [] }), 2_500)),
+    );
+    const client = fakeClient(query);
+    connect.mockResolvedValue(client);
+
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
+
   it("bounds the checkout when the pool has no free client", async () => {
     vi.useFakeTimers();
     // A full pool queues connect() indefinitely; connectionTimeoutMillis does
