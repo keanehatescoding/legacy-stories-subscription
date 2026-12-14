@@ -71,4 +71,52 @@ describe("GET /api/health", () => {
     expect(response.status).toBe(503);
     expect(client.release).toHaveBeenCalledWith(true);
   });
+
+  it("bounds the whole probe, not each query independently", async () => {
+    vi.useFakeTimers();
+    // Each query succeeds after 2s. Individually they fit in a 5s budget, but
+    // three of them together exceed it, so the probe must abandon the client.
+    const query = vi.fn(
+      () => new Promise((resolve) => setTimeout(() => resolve({ rows: [] }), 2_000)),
+    );
+    const client = fakeClient(query);
+    connect.mockResolvedValue(client);
+
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
+
+  it("bounds the checkout when the pool has no free client", async () => {
+    vi.useFakeTimers();
+    // A full pool queues connect() indefinitely; connectionTimeoutMillis does
+    // not apply to that wait. The probe must still answer within its deadline.
+    connect.mockImplementation(() => new Promise(() => {}));
+
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+  });
+
+  it("discards a connection that arrives after the checkout deadline", async () => {
+    vi.useFakeTimers();
+    const client = fakeClient(vi.fn());
+    connect.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(client), 6_000)),
+    );
+
+    const pending = GET();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const response = await pending;
+
+    expect(response.status).toBe(503);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
 });
