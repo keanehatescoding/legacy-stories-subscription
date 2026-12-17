@@ -7,8 +7,27 @@ async function main() {
   console.log("Migrations applied.");
 }
 
+let failed = false;
 try {
   await main();
+} catch (err) {
+  failed = true;
+  console.error(err);
 } finally {
-  await pool.end();
+  // Bound cleanup: if a transaction's BEGIN fails before drizzle releases the
+  // checked-out client, pool.end() waits forever and would mask the failure.
+  const forceExit = setTimeout(() => {
+    console.error("Timed out closing database pool after migration.");
+    process.exit(1);
+  }, 10_000);
+  forceExit.unref();
+  try {
+    await pool.end();
+  } catch (err) {
+    console.error("Failed to close database pool:", err);
+    failed = true;
+  }
+  clearTimeout(forceExit);
 }
+
+if (failed) process.exitCode = 1;
