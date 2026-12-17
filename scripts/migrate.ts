@@ -1,7 +1,14 @@
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { pgDb } from "@/db";
+import { pgDb, pool } from "@/db";
 
-if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required to migrate");
-await migrate(pgDb, { migrationsFolder: "drizzle" });
-console.log("Migrations applied.");
-process.exit(0);
+async function main() {
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required to migrate");
+  await migrate(pgDb, { migrationsFolder: "drizzle" });
+  console.log("Migrations applied.");
+}
+
+try {
+  await main();
+} finally {
+  await pool.end();
+}
