@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   pgEnum,
@@ -114,7 +115,10 @@ export const recordings = pgTable(
     durationSeconds: integer("duration_seconds"),
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("recordings_prompt_idx").on(t.promptId)],
+  (t) => [
+    index("recordings_prompt_idx").on(t.promptId),
+    check("recordings_duration_seconds_nonnegative", sql`${t.durationSeconds} >= 0`),
+  ],
 );
 
 /** Human- or model-produced transcript. Edits produce new rows; the newest is "active". */
@@ -148,7 +152,10 @@ export const books = pgTable(
     shippedAt: timestamp("shipped_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("books_storyteller_idx").on(t.storytellerId)],
+  (t) => [
+    index("books_storyteller_idx").on(t.storytellerId),
+    check("books_page_count_positive", sql`${t.pageCount} > 0`),
+  ],
 );
 
 /** One chapter in the book — ties to the recordings/transcripts it was built from. */
@@ -181,7 +188,15 @@ export const subscriptions = pgTable(
     bookIncluded: boolean("book_included").notNull().default(true),
     ...timestamps,
   },
-  (t) => [index("subscriptions_subscriber_idx").on(t.subscriberId, t.status)],
+  (t) => [
+    index("subscriptions_subscriber_idx").on(t.subscriberId, t.status),
+    // Billing invariants enforced by the database, not just by whichever code
+    // path writes the row: a negative price would turn a charge into a credit,
+    // and a subscription cannot end before it starts. NULLs pass (CHECK treats
+    // unknown as satisfied), so an open-ended subscription is still allowed.
+    check("subscriptions_monthly_price_kes_nonnegative", sql`${t.monthlyPriceKes} >= 0`),
+    check("subscriptions_ends_on_after_started_on", sql`${t.endsOn} >= ${t.startedOn}`),
+  ],
 );
 
 export const storytellerRelations = relations(storytellers, ({ one, many }) => ({
