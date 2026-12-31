@@ -30,6 +30,10 @@ function withDeadline<T>(deadline: number, start: () => Promise<T>): Promise<T> 
     if (timer) clearTimeout(timer);
     throw err;
   }
+  // If the deadline wins, the in-flight query can still settle later (for
+  // example when the caller destroys the client). Observe it so a late
+  // rejection does not surface as an unhandled rejection.
+  void promise.catch(() => {});
   return Promise.race([promise, timeout]).finally(() => {
     if (timer) clearTimeout(timer);
   });
