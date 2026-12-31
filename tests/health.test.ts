@@ -139,4 +139,40 @@ describe("GET /api/health", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(client.release).toHaveBeenCalledWith(true);
   });
+
+  it("does not leave an unhandled rejection when a timed-out query rejects late", async () => {
+    vi.useFakeTimers();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    try {
+      const query = vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error("connection terminated")), 6_000);
+          }),
+      );
+      const client = fakeClient(query);
+      connect.mockResolvedValue(client);
+
+      const pending = GET();
+      // Let the deadline fire while the query is still in flight.
+      await vi.advanceTimersByTimeAsync(5_000);
+      const response = await pending;
+
+      expect(response.status).toBe(503);
+      expect(client.release).toHaveBeenCalledWith(true);
+
+      // The abandoned query rejects after the probe has already answered; this
+      // must not surface as an unhandled rejection.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.resolve();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });
