@@ -31,6 +31,10 @@ npm run db:migrate    # apply them (scripts/migrate.ts)
 npm run dev           # Next.js dev server on :3000
 ```
 
+`npm test` runs without a database. To also exercise the database constraints
+against real Postgres, point `TEST_DATABASE_URL` at a disposable database (the
+tests apply the migrations to it): `TEST_DATABASE_URL=postgres://app:app@localhost:5432/app_test npm test`.
+
 What is here:
 - `src/db/schema.ts` — Drizzle Postgres schema specific to this domain
 - `src/db/index.ts` — pooled `pg` + Drizzle client
