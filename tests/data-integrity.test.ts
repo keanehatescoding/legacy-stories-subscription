@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,16 +23,21 @@ describe("data-integrity CHECK constraints", () => {
   it("are shipped in a checked-in migration", () => {
     // The schema alone protects nothing: production only gets what
     // `npm run db:migrate` applies from ./drizzle.
-    const sql = readdirSync("drizzle")
-      .filter((f) => f.endsWith(".sql"))
-      .map((f) => readFileSync(`drizzle/${f}`, "utf8"))
+    const journal: { entries: { tag: string }[] } = JSON.parse(
+      readFileSync("drizzle/meta/_journal.json", "utf8"),
+    );
+    const sql = journal.entries
+      .map(({ tag }) => readFileSync(`drizzle/${tag}.sql`, "utf8"))
       .join("\n");
     for (const name of [
       ...checkNames(subscriptions),
       ...checkNames(recordings),
       ...checkNames(books),
     ]) {
-      expect(sql).toContain(`ADD CONSTRAINT "${name}" CHECK`);
+      // The last statement wins: a drop followed by a re-add is fine.
+      const added = sql.lastIndexOf(`ADD CONSTRAINT "${name}" CHECK`);
+      const dropped = sql.lastIndexOf(`DROP CONSTRAINT "${name}"`);
+      expect(added, `${name} is not in the final migrated schema`).toBeGreaterThan(dropped);
     }
   });
 });
